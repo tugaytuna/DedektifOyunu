@@ -9,7 +9,7 @@
 - Laboratuvara ilk girişte N-17 proje kodu ve 04/12 sıfırlama tarihi otomatik olarak deftere eklenir ve ipuçları sonuç kartında gösterilir. Parola `N170412`; yanlış giriş 15 dakika, doğru giriş 0 dakika sürer. Dosya kopyalama +100 puanını bir kez veriyor. Kopyalamadan gönderim engelleniyor; gönderimden bir saat sonra Noah kurtarma olayı işleniyor ve +50 puan yalnızca zamanında tamamlanırsa veriliyor.
 - Güvenlik odasına girmeden koridordan kapıyı dinlemek gerekir. Oda doluysa görevli dinlemeden 60 dakika sonra çıkar; sonra odaya girilebilir ve karşılaşma tetiklenmez. Mevcut kamera kaydını güvenlik odasından silme eylemi korunur.
 - Lobiye özel inceleme eylemi, Elena Brooks diyaloğu ve görevli ayrıldıktan sonra lobide görünen Marcus diyaloğu eklendi. Yangın merdiveninde evsiz tanık Samuel ile karşılaşılır.
-- Dedektifin mekân ziyaretleri, delil toplaması ve yeterli kanıt zinciri oluştuğunda suçlama; yalnızca suçlama sonrası iki hazırlık hamlesi ve sıralı üç mahkeme sorusu; üç kanonik final ve kapanış raporu arayüzü eklendi. Suçlama eşiği iki bağımsız destek olarak ayarlandı; böylece ikinci kanıtı toplamadan duruşmaya geçilmiyor ve mahkûmiyet finali ulaşılabilir kalıyor.
+- Dedektif ziyaretlerinde delillere ve şüpheli ifadelere göre suçlama olasılığı hesaplanıyor. Parmak izi bulgusu ile lobi kamera kaydı birlikteyse suçlama kesin; diğer durumlarda suçlama rastgele olasılık üzerinden geliyor. Mahkeme ekranı suçlama yolunu ve kabul edilebilir delilleri gösteriyor.
 - Oyuncunun incelediği `discovered` durumundaki delil de dedektif ziyaretinde toplanabiliyor. Kopyalama ve gönderme, senaryoda tanımlı laboratuvar erişim kaydı ile iletim kaydını fiziksel delil durumuna alıyor.
 - `null` başlangıçlı Noah ifadesi artık `absent`; başlangıçta bulunmayan deliller mahkemeye kabul edilebilir olarak işaretlenmiyor. Noah kurtarma süresi, gönderim eyleminin tamamlandığı andan itibaren tam 60 dakika.
 - Eski v2 yerel kayıtlar yeni delil listesine taşınıyor; kaynakta başlangıcı `null` olan Noah ifadesinin eski kayıt hatası da temizleniyor.
@@ -23,9 +23,11 @@ Kaynakta `engineCompatibility` haricindeki özgün hikâye verisi korunmuştur. 
 
 Senaryo JSON’undaki şifre ipuçları ve Elena diyaloğu akışa bağlandı. Laboratuvar giriş kartı metni JSON sunum alanlarından geliyor.
 
-Bazı konuşma dalları eksik. Rüşvet dalında tutar belirtilmediği için bu seçenek etkisiz olduğunu oyuncuya bildirir. Görsel malzeme ve kapsamlı diyalog metinleri mekanik değişikliğin kapsamı dışında kaldı.
+Samuel için rüşvet seçeneği, gerçek bir mekanik tanımlanana kadar arayüzden kaldırıldı. Görsel malzeme ve kapsamlı diyalog metinleri mekanik değişikliğin kapsamı dışında kaldı.
 
 ## Doğrulama
+
+Aşağıdaki otomatik test ve build sonuçları önceki kod revizyonuna aittir; son mantık düzeltmelerinden sonra yeniden çalıştırılmadı. Bu turda kullanıcı testi için yerel geliştirme sunucusu açıldı ve `/olumcul-proje` rotası HTTP 200 verdi.
 
 - `npm test`: 26 mekanik/entegrasyon testi geçti.
 - `./node_modules/.bin/tsc --noEmit`: geçti.
@@ -38,4 +40,4 @@ Testler açılışta sınırsız hamle, bütün mekân/aksiyon erişimi, NPC diy
 
 ## Sonuç
 
-Motor entegrasyonu ve üç finalin erişilebilirliği testlerle doğrulandı. Tam senaryo henüz içerik bakımından oynanmaya hazır değil: laboratuvar şifre ipuçları ve lobi Elena etkileşimi kaynakta eksik. Bu metinler tamamlanmadan bu iki sahne doğal oyun akışıyla çözülemez/etkileşime açılamaz.
+Önceki mekanik revizyonunda motor entegrasyonu ve üç finalin erişilebilirliği testlerle doğrulanmıştı. Şifre ipuçları ve Elena diyaloğu senaryoda mevcut ve akışa bağlı. Son turda dedektif sorusunun bilinen kanıta göre seçilmesi, karşılaşmadan ayrılamama durumunun korunması, mahkeme çelişkisinin ilgili kanıtla sınırlandırılması ve vadesi gelen Noah kurtarma olayının kaybolmaması düzeltildi; bu son değişiklikler kullanıcı tarafından yerelde oynanarak doğrulanacak.

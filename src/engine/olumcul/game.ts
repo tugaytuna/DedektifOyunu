@@ -23,7 +23,8 @@ export function createStoryState(playerName = "", seed = FIRST_SEED) : StoryGame
       password_clues_found: false, lobby_observed: false,
       ui_intro_seen: false, ui_briefing_seen: false, ui_chapter_seen: false,
       tutorial_evidence_seen: false, tutorial_time_seen: false, tutorial_detective_seen: false,
-      tutorial_notebook_seen: false, tutorial_laboratory_seen: false
+      tutorial_notebook_seen: false, tutorial_laboratory_seen: false,
+      tutorial_map_seen: false, tutorial_location_seen: false
     }, inventory: [],
     evidence: Object.fromEntries(storyScenario.evidence.map((item) => [item.id, { physical: initialPhysical(item.initial), detectiveKnows: false, admissible: false }])),
     discoveredFacts: [], playerKnowledge: ["committed_murder", "fire_escape_entry", "poisoned_drink"],
@@ -40,7 +41,7 @@ export function loadStoryState(serialized: string | null): StoryGameState | null
   if (!serialized) return null;
   try {
     const state = JSON.parse(serialized) as StoryGameState;
-    if (state.scenarioId !== storyScenario.id || state.saveVersion !== 2 || !["opening", "investigation", "pretrial", "trial", "ending"].includes(state.phase)) return null;
+    if (state.scenarioId !== storyScenario.id || state.saveVersion !== 2 || !["opening", "investigation", "pretrial", "trial", "interrogation", "ending"].includes(state.phase)) return null;
     if (!Array.isArray(state.eventQueue) || !Array.isArray(state.completedEvents) || !state.evidence || !state.randomRolls) return null;
     const onboardingKeys = ["ui_intro_seen", "ui_briefing_seen", "ui_chapter_seen"];
     const legacyOnboardingSave = !onboardingKeys.some((key) => Object.hasOwn(state.flags ?? {}, key));
@@ -70,6 +71,33 @@ function roll(state: StoryGameState): { state: StoryGameState; value: number } {
 const addUnique = (array: string[], value: string) => array.includes(value) ? array : [...array, value];
 const known = (state: StoryGameState, id: string) => state.detectiveKnowledge.includes(id);
 
+const detectiveFacts: Record<string, string> = {
+  fire_escape_presence: "player_used_fire_escape_on_murder_night",
+  security_authority: "marcus_denied_authorization",
+  glass_fingerprint: "fingerprint_collected_and_matched",
+  lobby_footage: "lobby_footage_known",
+  lab_access_log: "lab_log_known"
+};
+
+export function detectiveQuestion(state: StoryGameState) {
+  const candidates = [
+    { topic: "fire_escape_presence", fact: detectiveFacts.fire_escape_presence, prompt: "Yangın merdivenini kullandınız mı?", denial: "Yangın merdivenini kullanmadım." },
+    { topic: "glass_fingerprint", fact: detectiveFacts.glass_fingerprint, prompt: "Bardaktaki parmak iziniz ne arıyordu?", denial: "Bardaktaki iz bana ait değil." },
+    { topic: "lobby_footage", fact: detectiveFacts.lobby_footage, prompt: "Lobi kamera kaydında görünmenizi nasıl açıklıyorsunuz?", denial: "Kamera kaydındaki kişi ben değilim." },
+    { topic: "lab_access_log", fact: detectiveFacts.lab_access_log, prompt: "Laboratuvara giriş kaydı sizi gösteriyor. Neden oradaydınız?", denial: "Laboratuvara girmedim." },
+    { topic: "security_authority", fact: detectiveFacts.security_authority, prompt: "Güvenlik alanına giriş izniniz var mıydı?", denial: "Güvenlik alanına giriş iznim vardı." }
+  ];
+  const preferredTopic: Record<string, string> = { fire_escape: "fire_escape_presence", office: "glass_fingerprint", lobby: "lobby_footage", laboratory: "lab_access_log", security: "security_authority" };
+  const preferred = candidates.find((question) => question.topic === preferredTopic[state.locationId] && known(state, question.fact));
+  return preferred ?? candidates.find((question) => known(state, question.fact)) ?? {
+    topic: "company_presence", fact: null, prompt: "Veyron binasında ne arıyordunuz?", denial: "O gece binaya hiç girmedim."
+  };
+}
+
+function strongestKnownEvidenceFact(state: StoryGameState): string | null {
+  return ["fingerprint_collected_and_matched", "player_used_fire_escape_on_murder_night", "lobby_footage_known", "lab_log_known"].find((fact) => known(state, fact)) ?? null;
+}
+
 function suspicion(state: StoryGameState, suspect: string, amount: number): StoryGameState {
   const level = Math.max(0, Math.min(3, (state.suspicions[suspect] ?? 0) + amount)) as SuspicionLevel;
   return { ...state, suspicions: { ...state.suspicions, [suspect]: level } };
@@ -95,11 +123,8 @@ function markEvidence(state: StoryGameState, id: string, status: PhysicalEvidenc
 function rememberContradictions(state: StoryGameState): StoryGameState {
   const knownFacts = new Set(state.detectiveKnowledge);
   const statements = state.statements.map((statement) => {
-    if (statement.lie && !statement.contradicted && statement.topic === "fire_escape_presence" && knownFacts.has("player_used_fire_escape_on_murder_night")) {
-      knownFacts.add(`exposed_lie:${statement.id}`);
-      return { ...statement, contradicted: true };
-    }
-    if (statement.lie && !statement.contradicted && statement.topic === "security_authority" && knownFacts.has("marcus_denied_authorization")) {
+    const supportingFact = detectiveFacts[statement.topic];
+    if (statement.lie && !statement.contradicted && supportingFact && knownFacts.has(supportingFact)) {
       knownFacts.add(`exposed_lie:${statement.id}`);
       return { ...statement, contradicted: true };
     }
@@ -134,35 +159,65 @@ function detectiveVisit(state: StoryGameState, at: number, locationId: string): 
   }
   if (locationId === "security" && !known(next, "marcus_denied_authorization")) next = note(next, "marcus_denied_authorization", "detective");
   next = rememberContradictions(next);
-  return maybeCharge(next);
+  return maybeCharge(next, at);
 }
 
-function maybeCharge(state: StoryGameState): StoryGameState {
-  if (state.phase !== "investigation" || state.flags.player_charged === true) return state;
-  const rule = storyScenario.engineCompatibility.chargeRule;
-  const direct = state.evidence[rule.directEvidence];
-  const support = rule.corroborationEvidence.filter((id) => state.evidence[id]?.detectiveKnows).length;
-  if (direct?.detectiveKnows && direct.identified && support >= rule.minimumCorroboration && state.flags.counterevidence_considered === true) {
-    return { ...state, phase: "pretrial", pretrialMovesRemaining: storyScenario.pretrial.actionsMax, flags: { ...state.flags, player_charged: true }, endingReason: "Dedektif, doğrudan bulguyu bağımsız destek ve karşı delil incelemesiyle birlikte değerlendirdi." };
+export function calculateChargeProbability(state: StoryGameState): number {
+  const weights = storyScenario.engineCompatibility.chargeProbability;
+  const evidence = state.evidence;
+  const fingerprintFound = evidence.glass_fingerprint?.detectiveKnows === true;
+  const cameraFound = evidence.lobby_footage?.detectiveKnows === true;
+  if (weights.fingerprintCameraCertain && fingerprintFound && cameraFound) return 100;
+
+  let chance = 0;
+  if (fingerprintFound) chance += weights.fingerprintFound + (evidence.glass_fingerprint?.identified ? weights.fingerprintMatchBonus : 0);
+  if (cameraFound) chance += weights.cameraFootage;
+  if (evidence.samuel_testimony?.detectiveKnows) chance += weights.samuelTestimony;
+  if (evidence.lab_access_log?.detectiveKnows) chance += weights.labAccessLog;
+  if (state.flags.counterevidence_considered === true) chance += weights.counterevidenceConsidered;
+  chance += (state.suspicions.player ?? 0) * weights.perSuspicionLevel;
+  chance += Math.min(weights.exposedLieBonusCap, state.exposedLies.length * weights.perExposedLie);
+  return Math.min(weights.maximumBeforeCertainty, chance);
+}
+
+function chargeBasis(state: StoryGameState): string {
+  if (state.evidence.glass_fingerprint?.detectiveKnows && state.evidence.lobby_footage?.detectiveKnows) return "fingerprint_camera_certain";
+  if (state.evidence.glass_fingerprint?.detectiveKnows) return "fingerprint_probability";
+  if (state.evidence.lobby_footage?.detectiveKnows) return "camera_probability";
+  if (storyScenario.engineCompatibility.chargeRule.corroborationEvidence.some((id) => state.evidence[id]?.detectiveKnows)) return "corroboration_probability";
+  return "conversation_probability";
+}
+
+function maybeCharge(state: StoryGameState, at: number): StoryGameState {
+  if (at <= 0 || state.phase !== "investigation" || state.flags.player_charged === true) return state;
+  const chance = calculateChargeProbability(state);
+  if (chance <= 0) return state;
+  let next = state;
+  if (chance < 100) {
+    const result = roll(next);
+    next = { ...result.state, randomRolls: { ...result.state.randomRolls, [`charge_visit_${at}`]: result.value } };
+    if (result.value * 100 >= chance) return next;
   }
-  return state;
-}
-
-function accuse(state: StoryGameState): StoryGameState {
-  const rule = storyScenario.engineCompatibility.chargeRule;
-  const direct = state.evidence[rule.directEvidence];
-  const support = rule.corroborationEvidence.filter((id) => state.evidence[id]?.detectiveKnows).length;
-  return direct?.detectiveKnows && direct.identified && support >= rule.minimumCorroboration && state.flags.counterevidence_considered === true
-    ? { ...state, phase: "pretrial", pretrialMovesRemaining: storyScenario.pretrial.actionsMax, flags: { ...state.flags, player_charged: true }, endingReason: "Dedektif soruşturma bulgularına dayanarak oyuncuyu resmen suçladı." }
-    : state;
+  const basis = chargeBasis(next);
+  const explanation = chance === 100
+    ? "Bardaktaki parmak izi bulgusu ve lobi kamera kaydı birlikte suçlamayı kesinleştirdi."
+    : `Dedektif, bir sonraki incelemesinde oluşan %${chance} suçlama olasılığıyla oyuncuyu suçladı.`;
+  return { ...next, phase: "pretrial", pretrialMovesRemaining: storyScenario.pretrial.actionsMax, flags: { ...next.flags, player_charged: true, player_charge_basis: basis, player_charge_probability: chance }, endingReason: explanation };
 }
 
 function calculateVerdict(state: StoryGameState): StoryGameState {
   const rule = storyScenario.engineCompatibility.convictionRule;
   const direct = state.evidence[rule.directEvidence];
   const support = storyScenario.engineCompatibility.chargeRule.corroborationEvidence.filter((id) => state.evidence[id]?.detectiveKnows && state.evidence[id]?.admissible).length;
-  const convicted = !!direct?.admissible && support >= rule.minimumIndependentSupport && (!rule.requiresExposedLie || state.exposedLies.length > 0);
-  return { ...state, phase: "ending", endingId: convicted ? "PLAYER_CONVICTED" : "PLAYER_ACQUITTED", endingReason: convicted ? "Mahkemede kabul edilebilir doğrudan delil, bağımsız destek ve doğrulanmış bir çelişki birlikte değerlendirildi." : "Mahkûmiyet standardı için gerekli delil zinciri kurulamadı." };
+  const directRoute = !!direct?.admissible && support >= rule.minimumIndependentSupport;
+  const corroborationRoute = support >= rule.alternativeMinimumSupport;
+  const convicted = (directRoute || corroborationRoute) && (!rule.requiresExposedLie || state.exposedLies.length > 0);
+  const endingId = convicted ? "PLAYER_CONVICTED" : state.flags.player_charged === true ? "PLAYER_ACQUITTED" : "UNSOLVED";
+  const endingReason = convicted
+    ? state.flags.player_charged === true ? "Mahkemede kabul edilebilir deliller ve kanıtla çürütülen bir ifade birlikte değerlendirildi." : "Son sorguda kabul edilebilir deliller ve kanıtla çürütülen bir ifade suçlama ve mahkûmiyet için yeterli bulundu."
+    : endingId === "PLAYER_ACQUITTED" ? "Mahkûmiyet standardı için gerekli delil zinciri kurulamadı."
+    : "Son sorguda da oyuncuyu suçlamaya yetecek delil zinciri kurulamadı; dava çözülemedi.";
+  return { ...state, phase: "ending", endingId, endingReason, flags: { ...state.flags, player_charged: state.flags.player_charged === true || convicted } };
 }
 
 function applyEffect(state: StoryGameState, effect: StoryEffect | string): { state: StoryGameState; messages: string[] } {
@@ -179,7 +234,6 @@ function applyEffect(state: StoryGameState, effect: StoryEffect | string): { sta
         if ((next.suspicions.player ?? 0) <= 1) { next = { ...next, samuelSilenced: true, flags: { ...next.flags, samuel_silenced: true } }; messages.push("Samuel, gördüklerini şimdilik kendine saklamayı kabul etti."); }
         else { next = suspicion(next, "player", 1); messages.push("Samuel ikna olmadı; gördüklerini anlatabilir."); }
         break;
-      case "bribe_size_branch": messages.push("Senaryoda teklif edilecek miktarlar henüz tanımlanmamış; bu seçenek şimdilik etkisiz."); break;
       case "statement_recorded": messages.push("Beyan kayda geçirildi."); break;
       case "verify_against_known_facts": break;
       case "conversation_only_no_delete_permission": messages.push("Konuşma, kamera kaydını silme yetkisi sağlamadı."); break;
@@ -201,7 +255,7 @@ function applyEffect(state: StoryGameState, effect: StoryEffect | string): { sta
   }
   if (effect.set) {
     const [scope, key] = effect.set.includes(".") ? effect.set.split(".", 2) : ["flags", effect.set];
-    if (effect.set === "phase" && ["opening", "investigation", "pretrial", "trial", "ending"].includes(String(effect.value))) next = { ...next, phase: effect.value as StoryPhase };
+    if (effect.set === "phase" && ["opening", "investigation", "pretrial", "trial", "interrogation", "ending"].includes(String(effect.value))) next = { ...next, phase: effect.value as StoryPhase };
     else if (effect.set === "openingMovesRemaining") next = { ...next, openingMovesRemaining: Number(effect.value) };
     else if (scope === "flags") next = { ...next, flags: { ...next.flags, [key]: effect.value as StoryGameState["flags"][string] } };
   }
@@ -258,6 +312,10 @@ function advanceTime(state: StoryGameState, minutes: number): { state: StoryGame
   const dueEvents = next.eventQueue.filter((event) => event.dueAt <= to).sort((a, b) => a.dueAt - b.dueAt || a.id.localeCompare(b.id));
   const rescuePendingAtDeadline = next.eventQueue.some((event) => event.id === "noah_rescue" && event.dueAt >= MAX_TIME);
   for (const event of dueEvents) {
+    if (event.id === "noah_rescue" && event.dueAt < MAX_TIME && next.phase !== "investigation" && next.flags.file_sent === true) {
+      next = { ...next, flags: { ...next.flags, noah_rescue_pending: true } };
+      continue;
+    }
     next = { ...next, eventQueue: next.eventQueue.filter((queued) => queued.id !== event.id) };
     if (event.id === "noah_rescue" && event.dueAt < MAX_TIME && next.phase === "investigation" && next.flags.file_sent === true) {
       next = { ...next, completedEvents: addUnique(next.completedEvents, event.id), flags: { ...next.flags, noah_rescued: true } };
@@ -274,9 +332,9 @@ function advanceTime(state: StoryGameState, minutes: number): { state: StoryGame
     }
   }
   if (to >= MAX_TIME && next.phase === "investigation") {
-    next = { ...next, phase: "ending", endingId: "UNSOLVED", endingReason: "Beş saatlik soruşturma süresi doldu; oyuncu resmen suçlanmadı.", flags: { ...next.flags, noah_rescue_pending: (rescuePendingAtDeadline || dueEvents.some((event) => event.id === "noah_rescue")) && next.flags.noah_rescued !== true } };
+    next = { ...next, phase: "interrogation", trialAnswers: {}, endingReason: "Soruşturma süresi doldu. Dedektif, dosyayı kapatmadan önce son sorularını yöneltiyor.", flags: { ...next.flags, noah_rescue_pending: (rescuePendingAtDeadline || dueEvents.some((event) => event.id === "noah_rescue")) && next.flags.noah_rescued !== true } };
     next = { ...next, eventQueue: next.eventQueue.filter((event) => event.id !== "noah_rescue") };
-    messages.push("Beş saat doldu. Oyuncu suçlanmadığı için dava çözülemedi.");
+    messages.push("Soruşturma süresi doldu. Dosya kapanmadan önce dedektif son üç sorusunu soracak.");
   }
   if (next.flags.under_observation === true && next.detectiveEncounterAvailable === false) next = { ...next, flags: { ...next.flags, under_observation: false } };
   return { state: next, messages };
@@ -418,6 +476,9 @@ function runMove(state: StoryGameState, locationId: string): StoryActionResult {
   }
   const advanced = advanceTime(next, storyScenario.engineCompatibility.travelMinutes);
   let moved = advanced.state;
+  if (moved.locationId !== state.locationId && moved.flags.tutorial_location_seen !== true) {
+    moved = { ...moved, flags: { ...moved.flags, tutorial_location_seen: true } };
+  }
   if (locationId === "laboratory" && moved.phase === "investigation") moved = { ...moved, unlockedLocations: addUnique(moved.unlockedLocations, "laboratory") };
   if (moved.locationId !== state.locationId) moved = { ...moved, detectiveEncounterAvailable: false, flags: { ...moved.flags, under_observation: false } };
   return { state: moved, notifications: [...notifications, ...advanced.messages] };
@@ -436,21 +497,24 @@ function runDialogue(state: StoryGameState, dialogueId: string, choiceId: string
   const entry = choiceById(dialogueId, choiceId);
   if (dialogue.choices.some((choice) => typeof choice === "string") && dialogueId === "detective_encounter") {
     if (!state.detectiveEncounterAvailable) return { state, notifications: [], error: "Dedektifle şu anda karşılaşmıyorsun." };
+    const question = detectiveQuestion(state);
     if (choiceId === "truthful_answer") {
       const id = `statement_${state.statements.length + 1}`;
-      const next = { ...state, statements: [...state.statements, { id, speaker: "player", recipient: "detective", topic: "fire_escape_presence", value: "trueful_answer", time: state.investigationElapsedMinutes, knownBy: ["player", "detective"] }], detectiveEncounterAvailable: false, flags: { ...state.flags, dialogue_completed_detective_encounter: true } };
+      const next = { ...state, statements: [...state.statements, { id, speaker: "player", recipient: "detective", topic: question.topic, value: "truthful_answer", time: state.investigationElapsedMinutes, knownBy: ["player", "detective"] }], detectiveEncounterAvailable: false, flags: { ...state.flags, dialogue_completed_detective_encounter: true } };
       return { state: next, notifications: ["Doğru bildiğin kadarıyla yanıt verdin; ifade kayda geçti."] };
     }
     if (choiceId === "lie") {
       const id = `statement_${state.statements.length + 1}`;
-      let next: StoryGameState = { ...state, statements: [...state.statements, { id, speaker: "player", recipient: "detective", topic: "fire_escape_presence", value: "denies", time: state.investigationElapsedMinutes, knownBy: ["player", "detective"], lie: true }], detectiveEncounterAvailable: false, flags: { ...state.flags, dialogue_completed_detective_encounter: true } };
+      let next: StoryGameState = { ...state, statements: [...state.statements, { id, speaker: "player", recipient: "detective", topic: question.topic, value: "denies", time: state.investigationElapsedMinutes, knownBy: ["player", "detective"], lie: true }], detectiveEncounterAvailable: false, flags: { ...state.flags, dialogue_completed_detective_encounter: true } };
+      next = suspicion(next, "player", 1);
       next = rememberContradictions(next);
       return { state: next, notifications: [next.exposedLies.includes(id) ? "Dedektif, bildiği bir olguyla yanıtındaki çelişkiyi fark etti." : "Yanıt kayda geçti. Dedektifin bilmediği bir bilgiyle çelişki kurulmadı."] };
     }
-    if (choiceId === "evasive_answer") return { state: { ...state, detectiveEncounterAvailable: false, flags: { ...state.flags, dialogue_completed_detective_encounter: true } }, notifications: ["Kaçamak yanıtın kayda geçti; dedektifin iç bulguları sana gösterilmedi."] };
+    if (choiceId === "evasive_answer") return { state: { ...suspicion(state, "player", 1), detectiveEncounterAvailable: false, flags: { ...state.flags, dialogue_completed_detective_encounter: true } }, notifications: ["Kaçamak yanıtın kayda geçti; dedektifin şüphesi arttı."] };
     if (choiceId === "attempt_leave") {
       const blocked = known(state, "player_used_fire_escape_on_murder_night") && (state.suspicions.player ?? 0) >= 2;
-      return { state: { ...state, detectiveEncounterAvailable: false, flags: { ...state.flags, dialogue_completed_detective_encounter: true } }, notifications: [blocked ? "Dedektif, bildiği somut bilgi nedeniyle ayrılmana izin vermedi; henüz suçlama kararı vermedi." : "Karşılaşmadan ayrıldın; dedektifin konumu haritada gösterilmiyor."] };
+      if (blocked) return { state: suspicion(state, "player", 1), notifications: ["Dedektif, bildiği somut bilgi nedeniyle ayrılmana izin vermedi. Şüphesi arttı; yanıt vermen gerekiyor."] };
+      return { state: { ...suspicion(state, "player", 1), detectiveEncounterAvailable: false, flags: { ...state.flags, dialogue_completed_detective_encounter: true } }, notifications: ["Karşılaşmadan ayrıldın; bu hareket dedektifin şüphesini artırdı."] };
     }
     return { state, notifications: [], error: "Geçersiz diyalog seçimi." };
   }
@@ -461,6 +525,7 @@ function runDialogue(state: StoryGameState, dialogueId: string, choiceId: string
   for (const effect of entry.effects ?? []) { const applied = applyEffect(next, effect); next = applied.state; messages.push(...applied.messages); }
   if (dialogue.character === "samuel" && choiceId === "deny") next = rememberContradictions({ ...next, statements: next.statements.map((statement) => statement.id === id ? { ...statement, topic: "fire_escape_presence" } : statement) });
   if (dialogue.character === "marcus" && choiceId === "claim_authority") next = { ...next, statements: next.statements.map((statement) => statement.id === id ? { ...statement, topic: "security_authority" } : statement) };
+  if (next.statements.find((statement) => statement.id === id)?.lie && dialogue.character !== "samuel") next = suspicion(next, "player", 1);
   return { state: next, notifications: messages.length ? messages : ["İfade not defterine kaydedildi."] };
 }
 
@@ -478,7 +543,8 @@ function runPretrial(state: StoryGameState, choiceId: "review_statements" | "pre
 }
 
 function runTrial(state: StoryGameState, questionId: string, choiceId: string): StoryActionResult {
-  if (state.phase !== "trial" || state.flags.player_charged !== true) return { state, notifications: [], error: "Mahkeme yalnızca oyuncu suçlandıktan sonra açılır." };
+  const finalInterrogation = state.phase === "interrogation";
+  if (!finalInterrogation && (state.phase !== "trial" || state.flags.player_charged !== true)) return { state, notifications: [], error: "Sorular yalnızca mahkeme veya son sorgu aşamasında yanıtlanabilir." };
   const index = storyScenario.trial.questions.findIndex((question) => question.id === questionId);
   if (index < 0 || index !== Object.keys(state.trialAnswers).length) return { state, notifications: [], error: "Mahkeme soruları sırayla yanıtlanmalı." };
   const question = storyScenario.trial.questions[index];
@@ -487,19 +553,18 @@ function runTrial(state: StoryGameState, questionId: string, choiceId: string): 
   const trialAnswers = { ...state.trialAnswers, [questionId]: choiceId };
   const response = storyScenario.engineCompatibility.trialResponses[questionId]?.[choiceId] ?? "unresolved";
   const statementId = `court_${questionId}`;
-  const contradicted = response === "contradiction" && state.detectiveKnowledge.some((fact) => ["player_used_fire_escape_on_murder_night", "marcus_denied_authorization", "fingerprint_collected_and_matched"].includes(fact));
-  let next = { ...state, trialAnswers, decisionLog: [...state.decisionLog, { ...say(state, `trial:${questionId}`, choiceId) }], statements: [...state.statements, { id: statementId, speaker: "player", recipient: "court", topic: questionId, value: choiceId, time: state.investigationElapsedMinutes, knownBy: ["player", "court"], lie: response === "contradiction", contradicted }] };
+  const contradicted = response === "contradiction" && questionId === "strongest_evidence" && strongestKnownEvidenceFact(state) !== null;
+  let next = { ...state, trialAnswers, decisionLog: [...state.decisionLog, { ...say(state, `${finalInterrogation ? "interrogation" : "trial"}:${questionId}`, choiceId) }], statements: [...state.statements, { id: statementId, speaker: "player", recipient: finalInterrogation ? "detective" : "court", topic: questionId, value: choiceId, time: state.investigationElapsedMinutes, knownBy: finalInterrogation ? ["player", "detective"] : ["player", "court"], lie: response === "contradiction", contradicted }] };
   if (contradicted) next = { ...next, exposedLies: addUnique(next.exposedLies, statementId) };
   if (Object.keys(trialAnswers).length === storyScenario.trial.questionCount) {
     const result = calculateVerdict(next);
-    return { state: result, notifications: ["Üç soru yanıtlandı. Mahkeme hükmünü açıkladı."] };
+    return { state: result, notifications: [finalInterrogation ? "Son sorgu tamamlandı. Soruşturma dosyası kapatıldı." : "Üç soru yanıtlandı. Mahkeme hükmünü açıkladı."] };
   }
   return { state: next, notifications: [`Mahkeme yanıtı kaydedildi. ${storyScenario.trial.questionCount - Object.keys(trialAnswers).length} soru kaldı.`] };
 }
 
 export function canCharge(state: StoryGameState) {
-  const rule = storyScenario.engineCompatibility.chargeRule;
-  return state.phase === "investigation" && state.evidence[rule.directEvidence]?.detectiveKnows === true && state.evidence[rule.directEvidence]?.identified === true && rule.corroborationEvidence.filter((id) => state.evidence[id]?.detectiveKnows).length >= rule.minimumCorroboration && state.flags.counterevidence_considered === true;
+  return state.phase === "investigation" && calculateChargeProbability(state) > 0;
 }
 
 export function dispatchStoryAction(state: StoryGameState, command: StoryCommand): StoryActionResult {
@@ -510,8 +575,7 @@ export function dispatchStoryAction(state: StoryGameState, command: StoryCommand
   if (command.type === "pretrial") return runPretrial(state, command.choiceId);
   if (command.type === "trial") return runTrial(state, command.questionId, command.choiceId);
   if (command.type === "charge") {
-    if (!canCharge(state)) return { state, notifications: [], error: "Dedektifin elinde henüz yeterli ve değerlendirilmiş kanıt zinciri yok." };
-    return { state: accuse(state), notifications: ["Dedektif seni resmen suçladı; iki hazırlık hamlen bulunuyor."] };
+    return { state, notifications: [], error: "Suçlama kararı, dedektifin ziyaretindeki olasılık hesabıyla verilir." };
   }
   if (command.type === "wait") {
     if (state.phase !== "investigation") return { state, notifications: [], error: "Zaman yalnızca soruşturma aşamasında ilerletilebilir." };

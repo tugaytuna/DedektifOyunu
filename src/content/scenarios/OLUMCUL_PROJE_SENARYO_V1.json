@@ -41,15 +41,28 @@
         "lobby_footage",
         "lab_access_log"
       ],
-      "minimumCorroboration": 2,
       "counterevidence": [
         "threat_notes",
         "fake_footprint"
       ]
     },
+    "chargeProbability": {
+      "fingerprintFound": 50,
+      "fingerprintMatchBonus": 15,
+      "cameraFootage": 30,
+      "samuelTestimony": 10,
+      "labAccessLog": 15,
+      "counterevidenceConsidered": 5,
+      "perSuspicionLevel": 10,
+      "perExposedLie": 10,
+      "exposedLieBonusCap": 20,
+      "maximumBeforeCertainty": 95,
+      "fingerprintCameraCertain": true
+    },
     "convictionRule": {
       "directEvidence": "glass_fingerprint",
-      "minimumIndependentSupport": 2,
+      "minimumIndependentSupport": 1,
+      "alternativeMinimumSupport": 2,
       "requiresExposedLie": true
     },
     "trialResponses": {
@@ -71,7 +84,7 @@
     },
     "assumptions": {
       "detectiveVisitCadence": "Öneri: tabloda tanımlı ilk ziyaret takvimi; kullanıcı testiyle ayarlanmalı.",
-      "chargeThreshold": "Öneri: kimliği belirlenmiş bardak izi + iki bağımsız doğrulama + karşı delillerin incelenmesi; mahkeme öncesi delil zincirinin tamamlanmasına imkân verir.",
+      "chargeThreshold": "Dedektif ziyaretinde delil ağırlıkları ve oyuncunun şüphe düzeyiyle olasılık hesaplanır. Eşleşmiş bardak izi ile lobi kaydı birlikteyse suçlama kesindir.",
       "convictionThreshold": "Öneri: doğrudan delil + iki bağımsız destek + yalanın dedektif bilgisiyle çürütülmesi.",
       "lateNoahRescue": "Soruşturma kapanışından sonraya sarkan kurtarma beklemede kalır; ödül verilmez."
     }
@@ -916,13 +929,6 @@
           "text": "Bunu aramızda tutabilir miyiz?",
           "effects": [
             "conditional_silence_attempt"
-          ]
-        },
-        {
-          "id": "bribe",
-          "text": "Sana yardım edebilirim.",
-          "effects": [
-            "bribe_size_branch"
           ]
         },
         {

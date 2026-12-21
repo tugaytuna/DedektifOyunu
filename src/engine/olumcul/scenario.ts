@@ -58,7 +58,7 @@ export function validateStoryScenario(input: unknown): StoryScenario {
   for (const action of actions) {
     if (action.location && !locationIds.has(String(action.location))) errors.push(`actions.${action.id}: bilinmeyen konum ${action.location}.`);
     if (action.randomCheck && !randomIds.has(String(action.randomCheck))) errors.push(`actions.${action.id}: bilinmeyen rastgele kontrol ${action.randomCheck}.`);
-    for (const phase of (action.phase ?? []) as string[]) if (!["opening", "investigation", "pretrial", "trial", "ending"].includes(phase)) errors.push(`actions.${action.id}: bilinmeyen faz ${phase}.`);
+    for (const phase of (action.phase ?? []) as string[]) if (!["opening", "investigation", "pretrial", "trial", "interrogation", "ending"].includes(phase)) errors.push(`actions.${action.id}: bilinmeyen faz ${phase}.`);
     if (!Array.isArray(action.phase) || action.phase.length === 0) errors.push(`actions.${action.id}: en az bir oyun fazı gerekli.`);
     for (const field of ["minutes", "minutesOnWrong", "minutesOnCorrect", "openingMoves"] as const) if (action[field] != null && (Number(action[field]) < 0 || !Number.isFinite(Number(action[field])))) errors.push(`actions.${action.id}: ${field} negatif veya geçersiz olamaz.`);
     const actionEffects = [
@@ -105,8 +105,13 @@ export function validateStoryScenario(input: unknown): StoryScenario {
     }
     const charge = compatibility.chargeRule as Record<string, unknown> | undefined;
     const conviction = compatibility.convictionRule as Record<string, unknown> | undefined;
+    const corroborationEvidence = charge && list(charge.corroborationEvidence) ? charge.corroborationEvidence : [];
     if (!charge || !evidenceIds.has(String(charge.directEvidence)) || !list(charge.corroborationEvidence) || charge.corroborationEvidence.some((id) => !evidenceIds.has(String(id)))) errors.push("engineCompatibility.chargeRule bilinmeyen veya eksik delil referansı içeriyor.");
+    const probability = compatibility.chargeProbability as Record<string, unknown> | undefined;
+    const probabilityWeights = ["fingerprintFound", "fingerprintMatchBonus", "cameraFootage", "samuelTestimony", "labAccessLog", "counterevidenceConsidered", "perSuspicionLevel", "perExposedLie", "exposedLieBonusCap", "maximumBeforeCertainty"];
+    if (!probability || probabilityWeights.some((key) => typeof probability[key] !== "number" || Number(probability[key]) < 0 || Number(probability[key]) > 100) || Number(probability?.maximumBeforeCertainty) >= 100 || probability?.fingerprintCameraCertain !== true) errors.push("engineCompatibility.chargeProbability yüzdeleri veya kesin parmak izi + kamera kuralı geçersiz.");
     if (!conviction || !evidenceIds.has(String(conviction.directEvidence))) errors.push("engineCompatibility.convictionRule doğrudan delil referansı geçersiz.");
+    else if (!Number.isInteger(conviction.minimumIndependentSupport) || Number(conviction.minimumIndependentSupport) < 1 || Number(conviction.minimumIndependentSupport) > corroborationEvidence.length || !Number.isInteger(conviction.alternativeMinimumSupport) || Number(conviction.alternativeMinimumSupport) < 1 || Number(conviction.alternativeMinimumSupport) > corroborationEvidence.length) errors.push("engineCompatibility.convictionRule destek delili eşikleri geçersiz.");
     const responses = compatibility.trialResponses as Record<string, Record<string, unknown>> | undefined;
     if (!responses) errors.push("engineCompatibility.trialResponses gerekli.");
     else for (const [questionId, answers] of Object.entries(responses)) {

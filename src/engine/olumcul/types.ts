@@ -1,4 +1,4 @@
-export type StoryPhase = "opening" | "investigation" | "pretrial" | "trial" | "ending";
+export type StoryPhase = "opening" | "investigation" | "pretrial" | "trial" | "interrogation" | "ending";
 export type PhysicalEvidenceStatus = "absent" | "present" | "discovered" | "collected" | "cleaned" | "removed" | "deleted" | "tampered";
 export type SuspicionLevel = 0 | 1 | 2 | 3;
 
@@ -35,7 +35,7 @@ export interface StoryScenario {
   finalReportFields: string[];
   truth: Record<string, unknown>;
   presentation: StoryScenarioPresentation;
-  engineCompatibility: { adapterVersion: number; travelMinutes: number; detectiveVisits: Array<{ at: number; location: string }>; chargeRule: { directEvidence: string; corroborationEvidence: string[]; minimumCorroboration: number; counterevidence: string[] }; convictionRule: { directEvidence: string; minimumIndependentSupport: number; requiresExposedLie: boolean }; trialResponses: Record<string, Record<string, string>>; assumptions: Record<string, string> };
+  engineCompatibility: { adapterVersion: number; travelMinutes: number; detectiveVisits: Array<{ at: number; location: string }>; chargeRule: { directEvidence: string; corroborationEvidence: string[]; counterevidence: string[] }; chargeProbability: { fingerprintFound: number; fingerprintMatchBonus: number; cameraFootage: number; samuelTestimony: number; labAccessLog: number; counterevidenceConsidered: number; perSuspicionLevel: number; perExposedLie: number; exposedLieBonusCap: number; maximumBeforeCertainty: number; fingerprintCameraCertain: boolean }; convictionRule: { directEvidence: string; minimumIndependentSupport: number; alternativeMinimumSupport: number; requiresExposedLie: boolean }; trialResponses: Record<string, Record<string, string>>; assumptions: Record<string, string> };
 }
 
 export interface ScheduledEvent { id: string; dueAt: number; payload?: Record<string, unknown> }
